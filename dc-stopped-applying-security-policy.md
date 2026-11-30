@@ -146,3 +146,7 @@ Two failures (one natural, one provoked) and one fix, in one domain. Solid for a
 - Microsoft Learn: [System error codes 1000–1299](https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--1000-1299-) (1252, `ERROR_OVERRIDE_NOCHANGES`)
 - Microsoft Sysinternals: [Process Monitor](https://learn.microsoft.com/en-us/sysinternals/downloads/procmon)
 - HardenAD: [LoicVeirman/HardenAD](https://github.com/LoicVeirman/HardenAD), open-source Active Directory hardening toolkit
+
+---
+
+*Transparency note: written with the help of an AI assistant (Claude). The lab work, tests and results are mine, and I reviewed and checked the content.*
