@@ -244,3 +244,7 @@ The only witness was the tool we were still installing. That story is part 2: [T
 - HardenAD: [LoicVeirman/HardenAD](https://github.com/LoicVeirman/HardenAD), open-source Active Directory hardening toolkit
 
 *Found a mistake, or seen the same behaviour? Open an issue here or reply on the Tech Community thread.*
+
+---
+
+*Transparency note: written with the help of an AI assistant (Claude). The lab work, tests and results are mine, and I reviewed and checked the content.*
