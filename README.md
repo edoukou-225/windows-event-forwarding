@@ -177,7 +177,48 @@ wevtutil.exe sl "Microsoft-Windows-GroupPolicy/Operational" /ms:67108864
 
 A marker proves the path once. To keep proving it, alert on the age of the last event per DC and per channel, not on subscription state or heartbeats. In Graylog that means a condition that fires when a given source has sent nothing on a given channel for longer than its normal quiet period: a DC's Security channel is never quiet for long, while PowerShell or Sysmon can be. One catch: a grouped aggregation ("count by source") cannot fire for a source that sent nothing, because that source simply does not appear in the results. Either define one condition per expected source, or compare against the list of sources you expect. (Suggested by a reader in the Tech Community discussion.)
 
+An age alert has a blind spot: a channel that is quiet by nature. If a DC sends no PowerShell event for six hours, you cannot tell "nobody ran PowerShell" from "the path is broken". The answer, suggested by another reader, is to automate the marker itself:
+
+- a scheduled task on each source, running as SYSTEM every few minutes, produces a marker that carries the source's name and the time;
+- one marker per channel you care about: the same `cmd.exe /c echo` gives a 4688 in Security and, if Sysmon logs process creation, an event 1 in the Sysmon channel; a `powershell.exe -Command` with the marker string should give a 4104 when script block logging is on;
+- in the SIEM, one alert per source and per channel that fires when no marker has arrived within two intervals.
+
+A scheduled task is native, so this keeps the "no agent on tier 0" rule. It also makes every marker a scheduled-task run on a DC: exclude it by its exact task name in the SIEM's noise views, never at the source, or you will suppress the very thing that proves the path. **Status: designed, not yet run in our lab.** We will publish the task and the alert definitions once they have run for a while.
+
 What we have not tested yet: an outage of the SIEM input itself. NXLog buffers to disk in that case (`pm_buffer`), and `ForwardedEvents` holds the rest, but we have not measured it.
+
+## Keep ForwardedEvents a buffer
+
+It is tempting to make `ForwardedEvents` big enough to serve as the archive. Don't. Microsoft's current recommendation for an event log's maximum size is 4 GB, even though Event Viewer and the GPO editor accept values up to 2 TB. A consultant we worked with on hardening has seen collectors with logs of several tens of gigabytes become slow to read and to write; that matches the guidance, though we have not measured it ourselves.
+
+What we take from it:
+
+- **History lives in the SIEM, not on the collector.** `ForwardedEvents` only has to hold what arrives while the shipper or the SIEM is down. Size it for that outage, and no larger than about 4 GB.
+- **Not too small either.** If the log wraps before the shipper has read it, events are lost on the collector, and nothing on the source can replay them.
+- **If you must keep raw `.evtx` files,** let Windows archive the log when it is full instead of overwriting it: `wevtutil sl ForwardedEvents /rt:true /ab:true`. Each full log is renamed `Archive-ForwardedEvents-*.evtx` and a new one starts. Nothing deletes those archives for you: plan a script that moves or purges them, or the disk fills up.
+- **Split the load across custom channels.** Instead of one `ForwardedEvents`, each subscription can write to its own log (DCs, servers, workstations, Sysmon), each with its own size and location. This needs a compiled event manifest (a provider holds at most eight channels); Microsoft's custom WEF logs post and Palantir's WEF repository explain how and ship ready-made manifests. We have not tried it: with about ten subscriptions on one tier 0 collector, a single log has been enough so far.
+
+## Retention: longer than your oldest restore point
+
+A reader pointed out the link between these logs and your backups. When a domain is compromised, the forwarded DC logs are what dates the first sign of the attacker. To restore, you need a backup taken before that date.
+
+So two numbers have to fit together:
+
+- **Log retention in the SIEM must be longer than backup retention.** If your logs go back 30 days and your oldest DC backup is 90 days old, an attacker who has been in for two months leaves you with backups you cannot date as clean or dirty.
+- **Backup retention must be longer than the time an attacker can stay unseen.** If every restore point is younger than the intrusion, all of them carry it.
+
+Neither number is a WEF setting, but WEF is what makes the first one possible: a DC's own Security log wraps in days, and an attacker with tier 0 rights can clear it.
+
+## Checklist: after restoring a DC
+
+A restored DC comes back with its WEF configuration as it was in the backup, and its subscriptions can look active while nothing gets through. Before you trust it again:
+
+1. Check `channelAccess` on the Security channel (and on Sysmon's) with `wevtutil gl`.
+2. On the source, read `Microsoft-Windows-Forwarding/Operational`: one event 100 per subscription.
+3. Produce a marker and find it on the collector, then in the SIEM.
+4. Check that the SIEM receives events from that DC with current timestamps, not only the backlog it held.
+
+This is the same proof as for a new source. The difference is that after a restore, nobody thinks to run it.
 
 ## On the Graylog side
 
@@ -227,6 +268,7 @@ The link between collector and SIEM carries account names, command lines and Pow
 - One event, one subscription.
 - Most of the noise comes from configuration, not from activity.
 - In the SIEM, `source` is the originating server and time is stored in UTC.
+- `ForwardedEvents` is a buffer. History lives in the SIEM, and it must reach further back than your oldest backup.
 
 ## Next: the DC that stopped applying its security policy
 
@@ -237,7 +279,10 @@ The only witness was the tool we were still installing. That story is part 2: [T
 ## References
 
 - Microsoft Learn: [Setting up a source-initiated subscription](https://learn.microsoft.com/en-us/windows/win32/wec/setting-up-a-source-initiated-subscription)
-- Microsoft Learn: [wecutil](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/wecutil)
+- Microsoft Learn: [wecutil](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/wecutil), [wevtutil](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/wevtutil)
+- Microsoft Tech Community: [Understanding the Windows Server event log](https://techcommunity.microsoft.com/blog/itopstalkblog/understanding-the-windows-server-event-log/4417350) (log sizing, 4 GB recommendation)
+- Microsoft (archived blog, Russell Tomkins): [Creating custom Windows Event Forwarding logs](https://learn.microsoft.com/en-us/archive/blogs/russellt/creating-custom-windows-event-forwarding-logs)
+- Palantir: [palantir/windows-event-forwarding](https://github.com/palantir/windows-event-forwarding), subscriptions and custom channel manifests
 - ANSSI (French national cybersecurity agency): [guide-journalisation-microsoft](https://github.com/ANSSI-FR/guide-journalisation-microsoft), scripts and standard queries for logging in an Active Directory environment
 - NXLog Community Edition reference: [im_msvistalog](https://docs.nxlog.co/ce/current/index.html#im_msvistalog), [om_tcp](https://docs.nxlog.co/ce/current/index.html#om_tcp), [xm_gelf](https://docs.nxlog.co/ce/current/index.html#xm_gelf), [pm_buffer](https://docs.nxlog.co/ce/current/index.html#pm_buffer)
 - Microsoft Sysinternals: [Sysmon](https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon)
